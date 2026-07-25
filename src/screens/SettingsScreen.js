@@ -1,4 +1,4 @@
-﻿import React, { useCallback } from 'react';
+import React, { useCallback } from 'react';
 import { StyleSheet, View, Text, TouchableOpacity, StatusBar, Alert, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenContainer from '../components/ScreenContainer';
@@ -38,9 +38,19 @@ const SettingsRow = ({ label, value, onPress, danger }) => (
   </TouchableOpacity>
 );
 
+// uid = 'anon_<40-char hex>' → '#XXXX XXXX' (앞 8자리, 4자리씩)
+function formatUniqueCode(uid) {
+  if (!uid || typeof uid !== 'string') return null;
+  const hex = uid.startsWith('anon_') ? uid.slice(5) : uid;
+  const code = hex.slice(0, 8).toUpperCase();
+  if (code.length < 8) return null;
+  return `#${code.slice(0, 4)} ${code.slice(4, 8)}`;
+}
+
 export default function SettingsScreen({ navigation }) {
   const getCurrentUser = useCallback(() => store.getCurrentUser(), []);
   const currentUser = useStoreState(getCurrentUser);
+  const uniqueCode = formatUniqueCode(currentUser.uid);
 
   const handleRandomizeNickname = () => {
     confirmAction('닉네임 변경', '새로운 익명 닉네임을 받으시겠습니까?', '변경', () => {
@@ -72,6 +82,12 @@ export default function SettingsScreen({ navigation }) {
         <Text style={styles.sectionLabel}>계정</Text>
         <View style={styles.card}>
           <SettingsRow label="닉네임 변경" value={currentUser.name} onPress={handleRandomizeNickname} />
+          {uniqueCode ? (
+            <View style={[styles.row, styles.rowLast]}>
+              <Text style={styles.rowLabel}>고유 코드</Text>
+              <Text style={styles.uniqueCode}>{uniqueCode}</Text>
+            </View>
+          ) : null}
         </View>
 
         <Text style={styles.sectionLabel}>계정 관리</Text>
@@ -173,6 +189,12 @@ const styles = StyleSheet.create({
   rowArrow: {
     fontSize: 16,
     color: colors.textMuted,
+  },
+  uniqueCode: {
+    fontSize: 13,
+    fontFamily: fonts.title,
+    color: colors.gold,
+    letterSpacing: 1.5,
   },
 });
 
