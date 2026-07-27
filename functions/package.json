@@ -1,6 +1,6 @@
 {
   "name": "academia-atelier-functions",
-  "description": "Cloud Functions for Academia Atelier — Toss Login → Firebase custom token exchange",
+  "description": "Cloud Functions for Academia Atelier — AppsInToss anonymous user key → Firebase custom token exchange",
   "main": "index.js",
   "engines": {
     "node": "20"

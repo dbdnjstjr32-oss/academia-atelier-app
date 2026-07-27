@@ -87,8 +87,12 @@ export default function App() {
                 if (navigationRef.canGoBack()) {
                   navigationRef.goBack();
                 } else {
-                  if (wf.closeApp && typeof wf.closeApp === 'function') {
-                    wf.closeApp();
+                  // The bridge export is `closeView`, not `closeApp` - the
+                  // latter does not exist, so this branch used to be a silent
+                  // no-op and back-at-root did nothing. It returns a Promise,
+                  // so swallow rejection rather than surfacing an unhandled one.
+                  if (typeof wf.closeView === 'function') {
+                    Promise.resolve(wf.closeView()).catch(() => {});
                   }
                 }
               }

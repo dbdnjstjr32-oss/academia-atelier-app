@@ -114,10 +114,11 @@ exports.anonKeyLogin = onCall(
   },
   async request => {
     const { hash } = request.data || {};
-    // The hash's exact format/length is undocumented (open question to Toss),
-    // so validate only what we're sure of: a non-empty, bounded string. The
-    // verify call below is the real authority on validity.
-    if (typeof hash !== 'string' || hash.length === 0 || hash.length > 4096) {
+    // AppsInToss support confirmed (2026-07-25) the hash is designed for up to
+    // 64 chars. 128 leaves headroom without accepting arbitrarily large
+    // payloads into the mTLS call. The verify call below remains the real
+    // authority on validity - this is just a cheap early reject.
+    if (typeof hash !== 'string' || hash.length === 0 || hash.length > 128) {
       throw new HttpsError('invalid-argument', '유효하지 않은 요청이에요.');
     }
 
