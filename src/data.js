@@ -19,6 +19,7 @@ import {
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth, db } from './firebase';
 import { signInWithToss as tossSignIn, detectTossEnvironment } from './tossAuth';
 
@@ -72,6 +73,57 @@ let userDocUnsubscribe = null;
 const listeners = new Set();
 function notify() {
   listeners.forEach(l => l());
+}
+
+// ---------------------------------------------------------------
+// 목격 루프 (witness loop)
+//
+// The app's promise is that a posted failure gets witnessed - but an author
+// previously had no way to learn anyone had reacted or commented, so the loop
+// never closed and there was no reason to come back.
+//
+// This is deliberately PULL-based rather than writing notification documents:
+// every post is already streamed to the client and carries its own reaction
+// totals and commentCount, so "what's new for me" is just a diff against the
+// last totals this device saw. That means no extra Firestore writes, no new
+// security rules, and no way for one user to push anything into another's
+// feed. The trade-off is that it's per-device and can't name who reacted -
+// both fine here, since the museum is anonymous by design anyway.
+// ---------------------------------------------------------------
+const WITNESS_SEEN_KEY = 'academia:witnessSeen:v1';
+
+// { [postId]: { r: <reaction total>, c: <commentCount> } } as of the last time
+// the author looked. Mirrored in memory so store getters stay synchronous.
+let witnessSeen = {};
+
+function totalReactions(post) {
+  if (!post || !post.reactions) return 0;
+  return REACTION_KEYS.reduce((sum, key) => sum + (post.reactions[key] || 0), 0);
+}
+
+function myPosts() {
+  if (!authUser) return [];
+  return posts.filter(p => p.authorUid === authUser.uid);
+}
+
+async function loadWitnessSeen() {
+  try {
+    const raw = await AsyncStorage.getItem(WITNESS_SEEN_KEY);
+    if (raw) witnessSeen = JSON.parse(raw) || {};
+  } catch {
+    witnessSeen = {}; // unreadable/corrupt cache just means "nothing seen yet"
+  }
+  notify();
+}
+loadWitnessSeen();
+
+async function persistWitnessSeen() {
+  try {
+    await AsyncStorage.setItem(WITNESS_SEEN_KEY, JSON.stringify(witnessSeen));
+  } catch (err) {
+    // Losing the snapshot only re-shows a badge later; never block the UI.
+    console.warn('[data.js] witness snapshot save failed:', err);
+  }
 }
 
 function stopListening() {
@@ -300,6 +352,66 @@ export const store = {
   // museum must read as empty rather than as someone else's fiction.
   getPosts(category) {
     return category ? posts.filter(p => p.category === category) : [...posts];
+  },
+
+  /**
+   * What has happened to this author's exhibits since they last looked.
+   * Observers and signed-out visitors have nothing of their own, so they get
+   * an empty summary and no badge anywhere.
+   *
+   * `byPost` is keyed by post id so a list row can show its own delta without
+   * re-scanning; `reactions`/`comments` are the roll-up for the hub card.
+   */
+  getWitnessSummary() {
+    const empty = { reactions: 0, comments: 0, exhibits: 0, byPost: {} };
+    if (!authUser) return empty;
+
+    const byPost = {};
+    let reactions = 0;
+    let comments = 0;
+    let exhibits = 0;
+
+    for (const post of myPosts()) {
+      const seen = witnessSeen[post.id];
+      // A post with no snapshot yet is treated as seen-at-zero, which is also
+      // its true starting state, so the author's own new post never counts as
+      // a witness event.
+      const newReactions = Math.max(0, totalReactions(post) - (seen ? seen.r : 0));
+      const newComments = Math.max(0, (post.commentCount || 0) - (seen ? seen.c : 0));
+      if (newReactions === 0 && newComments === 0) continue;
+
+      byPost[post.id] = { reactions: newReactions, comments: newComments };
+      reactions += newReactions;
+      comments += newComments;
+      exhibits += 1;
+    }
+
+    return { reactions, comments, exhibits, byPost };
+  },
+
+  /**
+   * Snapshot the author's exhibits as "seen", clearing the badges. Called when
+   * they actually look at their own collection - not on app open, so a visit
+   * that never reaches the collection doesn't silently swallow the signal.
+   */
+  markWitnessSeen() {
+    if (!authUser) return;
+    const mine = myPosts();
+    // The posts snapshot arrives asynchronously, so this can fire before the
+    // author's exhibits have loaded. Writing an empty snapshot then would
+    // discard the record and make every past reaction look new again on the
+    // next open, so treat "nothing loaded" as "nothing to acknowledge".
+    if (mine.length === 0) return;
+
+    const next = {};
+    // Rebuild from scratch rather than merging so deleted posts don't pile up
+    // in storage forever.
+    for (const post of mine) {
+      next[post.id] = { r: totalReactions(post), c: post.commentCount || 0 };
+    }
+    witnessSeen = next;
+    persistWitnessSeen();
+    notify();
   },
 
   getPost(id) {

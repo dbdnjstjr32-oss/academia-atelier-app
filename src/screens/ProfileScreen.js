@@ -1,4 +1,4 @@
-﻿import React, { useState, useCallback } from 'react';
+﻿import React, { useState, useCallback, useEffect } from 'react';
 import {
   StyleSheet,
   View,
@@ -24,6 +24,14 @@ export default function ProfileScreen({ navigation }) {
   const [newBio, setNewBio] = useState(currentUser.bio);
 
   const userPosts = posts.filter(post => post.authorUid === currentUser.uid);
+
+  // Freeze this visit's deltas before acknowledging them, so the badges stay
+  // on screen while the author is actually reading the list instead of being
+  // cleared out from under them.
+  const [visitWitness] = useState(() => store.getWitnessSummary());
+  useEffect(() => {
+    store.markWitnessSeen();
+  }, [userPosts.length]);
 
   const handleSaveBio = () => {
     if (!newBio.trim()) {
@@ -133,6 +141,18 @@ export default function ProfileScreen({ navigation }) {
                   <Text style={styles.listRowTags}>
                     {post.tags.map(t => `#${t}`).join('   ')}
                   </Text>
+                  {visitWitness.byPost[post.id] ? (
+                    <Text style={styles.witnessBadge}>
+                      {[
+                        visitWitness.byPost[post.id].reactions > 0 &&
+                          `새로운 경의 ${visitWitness.byPost[post.id].reactions}`,
+                        visitWitness.byPost[post.id].comments > 0 &&
+                          `새로운 방명록 ${visitWitness.byPost[post.id].comments}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                  ) : null}
                 </View>
               </TouchableOpacity>
             ))
@@ -322,6 +342,12 @@ const styles = StyleSheet.create({
   listRowTags: {
     fontSize: 11.5,
     color: colors.goldDim,
+  },
+  witnessBadge: {
+    marginTop: 6,
+    fontSize: 11.5,
+    fontFamily: fonts.title,
+    color: colors.goldBright,
   },
 });
 
