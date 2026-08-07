@@ -1,10 +1,6 @@
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { signInWithCustomToken } from 'firebase/auth';
-import { app, auth } from './firebase';
-
-// The backend Cloud Function is deployed to this region (must match
-// functions/index.js). Kept next to Firestore's Seoul region.
-const FUNCTIONS_REGION = 'asia-northeast3';
+import { app, auth, FUNCTIONS_REGION } from './firebase';
 
 // Login-facing copy. The backend (anonKeyLogin, asia-northeast3) went live
 // 2026-07-24; these strings are the final, production-ready versions.

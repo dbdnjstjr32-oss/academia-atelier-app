@@ -11,6 +11,9 @@ import { Platform } from 'react-native';
 import { fontAssets, colors } from './src/theme';
 import { store } from './src/data';
 import { GraniteNavigator } from './src/navigation/GraniteNavigator';
+import { initTelemetry, track, trackScreen } from './src/telemetry';
+import { TelemetryErrorBoundary } from './src/telemetry/ErrorBoundary';
+import { EVENTS } from './src/telemetry/events';
 
 const navigationRef = createNavigationContainerRef();
 
@@ -20,9 +23,28 @@ const PROTECTED_ROUTES = ['Path', 'Feed', 'MakerFeed', 'Write', 'StoryDetail', '
 SplashScreen.preventAutoHideAsync().catch(() => {});
 SystemUI.setBackgroundColorAsync(colors.bg).catch(() => {});
 
+// Started at module scope, not in an effect, so the SDKs are loading while the
+// fonts are - errors thrown during the very first render still get reported.
+initTelemetry();
+
 export default function App() {
   const [fontsLoaded] = useFonts(fontAssets);
   const wasSignedIn = useRef(store.isSignedIn());
+  const lastScreen = useRef(null);
+
+  useEffect(() => {
+    track(EVENTS.APP_OPENED, { platform: Platform.OS });
+  }, []);
+
+  // Emitted from onReady and onStateChange, both of which can fire for the same
+  // screen (a param change, a re-entry into the same route), so the last name is
+  // held here to keep the funnel free of duplicate screen views.
+  const handleNavigationState = () => {
+    const current = navigationRef.isReady() ? navigationRef.getCurrentRoute()?.name : null;
+    if (!current || current === lastScreen.current) return;
+    lastScreen.current = current;
+    trackScreen(current);
+  };
 
   useEffect(() => {
     if (Platform.OS === 'android') {
@@ -87,8 +109,12 @@ export default function App() {
                 if (navigationRef.canGoBack()) {
                   navigationRef.goBack();
                 } else {
-                  if (wf.closeApp && typeof wf.closeApp === 'function') {
-                    wf.closeApp();
+                  // The bridge export is `closeView`, not `closeApp` - the
+                  // latter does not exist, so this branch used to be a silent
+                  // no-op and back-at-root did nothing. It returns a Promise,
+                  // so swallow rejection rather than surfacing an unhandled one.
+                  if (typeof wf.closeView === 'function') {
+                    Promise.resolve(wf.closeView()).catch(() => {});
                   }
                 }
               }
@@ -114,11 +140,17 @@ export default function App() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, width: '100%', maxWidth: '100%', overflow: 'hidden' }}>
-      <SafeAreaProvider>
-        <NavigationContainer ref={navigationRef}>
-          <GraniteNavigator />
-        </NavigationContainer>
-      </SafeAreaProvider>
+      <TelemetryErrorBoundary>
+        <SafeAreaProvider>
+          <NavigationContainer
+            ref={navigationRef}
+            onReady={handleNavigationState}
+            onStateChange={handleNavigationState}
+          >
+            <GraniteNavigator />
+          </NavigationContainer>
+        </SafeAreaProvider>
+      </TelemetryErrorBoundary>
     </GestureHandlerRootView>
   );
 }

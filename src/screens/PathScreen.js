@@ -52,8 +52,28 @@ const Sign = ({ label, icon, rotate, onPress, delay }) => {
   );
 };
 
+// "누가 내 실패를 봤을까"에 답하는 카드. 새 목격이 없으면 아예 렌더링하지 않아,
+// 빈 알림함처럼 보이는 화면이 생기지 않게 한다.
+const WitnessCard = ({ summary, onPress }) => {
+  const parts = [];
+  if (summary.reactions > 0) parts.push(`경의 ${summary.reactions}`);
+  if (summary.comments > 0) parts.push(`방명록 ${summary.comments}`);
+
+  return (
+    <TouchableOpacity style={styles.witnessCard} onPress={onPress} activeOpacity={0.85}>
+      <Text style={styles.witnessCardTitle}>🕯️ 당신의 전시실에 발길이 닿았어요</Text>
+      <Text style={styles.witnessCardBody}>
+        {parts.join(' · ')}
+        {summary.exhibits > 1 ? ` · 소장품 ${summary.exhibits}점` : ''}
+      </Text>
+    </TouchableOpacity>
+  );
+};
+
 export default function PathScreen({ navigation }) {
   const isObserver = useStoreState(() => store.isObserver());
+  const witness = useStoreState(() => store.getWitnessSummary());
+  const hasWitness = witness.reactions > 0 || witness.comments > 0;
   // 숨겨진 통로: 하단 문구를 길게 누르면 학칙이 있는 첫 화면으로 되돌아간다.
   const secretGlow = useRef(new Animated.Value(0)).current;
 
@@ -88,6 +108,16 @@ export default function PathScreen({ navigation }) {
             >
               <Text style={styles.observerBannerText}>{LOGIN_COPY.observerBanner}</Text>
             </TouchableOpacity>
+          )}
+
+          {hasWitness && (
+            <WitnessCard
+              summary={witness}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                navigation.navigate('Profile');
+              }}
+            />
           )}
 
           <View style={styles.header}>
@@ -158,6 +188,26 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: fonts.title,
     color: colors.goldBright,
+  },
+  witnessCard: {
+    alignSelf: 'stretch',
+    marginBottom: 18,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+    backgroundColor: 'rgba(197, 168, 128, 0.10)',
+    borderWidth: 1,
+    borderColor: colors.gold,
+  },
+  witnessCardTitle: {
+    fontFamily: fonts.title,
+    fontSize: 14,
+    color: colors.goldBright,
+    marginBottom: 4,
+  },
+  witnessCardBody: {
+    fontSize: 12.5,
+    color: colors.textSecondary,
   },
   title: {
     fontFamily: fonts.display,

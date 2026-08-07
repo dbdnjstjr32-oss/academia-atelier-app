@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useStoreState, store } from '../data';
+import { infoDialog } from '../utils/alert';
 import { colors, fonts, radius } from '../theme';
 import ScreenContainer from '../components/ScreenContainer';
 import { checkObserverGuard } from '../hooks/useObserverGuard';
@@ -103,11 +104,19 @@ export default function StoryDetailScreen({ route, navigation }) {
   }
 
   const handleAddComment = () => {
-    if (!commentText.trim()) return;
+    const text = commentText.trim();
+    if (!text) return;
     checkObserverGuard(navigation, 'comment', () => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      store.addComment(id, commentText.trim());
       setCommentText('');
+      // Comment writes are a server round-trip now (see src/data.js), so a
+      // failure is a real possibility rather than a near-impossible local
+      // transaction error. Put the text back instead of swallowing it - and
+      // catch, so a rejection never surfaces as an unhandled promise.
+      store.addComment(id, text).catch(() => {
+        setCommentText(text);
+        infoDialog('방명록을 남기지 못했어요', '잠시 후 다시 시도해 주세요.');
+      });
     });
   };
 
@@ -132,15 +141,15 @@ export default function StoryDetailScreen({ route, navigation }) {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          {/* Back is the Toss navigation bar's job - it draws its own bar with a
+              back button above the mini-app, and App.js routes that event into
+              this stack. The side placeholders that used to balance our own
+              button went with it; the title centres itself. */}
           <View style={styles.header}>
-            <TouchableOpacity style={styles.backHit} onPress={() => navigation.goBack()}>
-              <Text style={styles.backIcon}>←</Text>
-            </TouchableOpacity>
             <View style={styles.headerTitleWrap} pointerEvents="none">
               <Text style={styles.headerTitle}>헌정 전시실</Text>
               <Text style={styles.headerSub}>단 하나의 실패를 위한 방</Text>
             </View>
-            <View style={styles.headerRightPlaceholder} />
           </View>
 
           <View style={styles.mainContent}>
@@ -284,17 +293,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
   },
-  backHit: {
-    width: 40,
-    height: 40,
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-  },
-  backIcon: {
-    fontSize: 22,
-    color: colors.textSecondary,
-    fontWeight: 'bold',
-  },
   headerTitleWrap: {
     position: 'absolute',
     left: 0,
@@ -315,9 +313,6 @@ const styles = StyleSheet.create({
     color: colors.goldDim,
     letterSpacing: 1,
     marginTop: 4,
-  },
-  headerRightPlaceholder: {
-    width: 40,
   },
 
   scrollContainer: {

@@ -1,5 +1,7 @@
 import { store } from '../data';
 import { confirmDialog } from '../utils/alert';
+import { track } from '../telemetry';
+import { EVENTS } from '../telemetry/events';
 
 /**
  * 👁️ 관찰자 모드 권한 가드 (Observer Permission Guard)
@@ -14,6 +16,10 @@ export function checkObserverGuard(navigation, actionType, onProceed) {
       profile: '관찰자 모드에서는 프로필을 열람할 수 없습니다.',
     };
     const reason = messages[actionType] || '관찰자 모드에서는 읽기만 가능합니다.';
+
+    // Which wall an observer hits is the strongest signal for what actually
+    // motivates them to log in, so it is recorded whether or not they accept.
+    track(EVENTS.OBSERVER_BLOCKED, { action: actionType });
 
     confirmDialog(
       '관찰자 모드 (읽기 전용)',
