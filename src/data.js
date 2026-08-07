@@ -10,9 +10,9 @@ import {
   query,
   orderBy,
   serverTimestamp,
-  runTransaction,
   increment,
 } from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import {
   onAuthStateChanged,
   createUserWithEmailAndPassword,
@@ -20,12 +20,19 @@ import {
   signOut as firebaseSignOut,
 } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { auth, db } from './firebase';
+import { app, auth, db, FUNCTIONS_REGION } from './firebase';
 import { signInWithToss as tossSignIn, detectTossEnvironment } from './tossAuth';
 import { identify, track, captureError } from './telemetry';
 import { EVENTS } from './telemetry/events';
 
 const REACTION_KEYS = ['👑', '🏺', '🧪', '🕯️'];
+
+// Callables that own the engagement writes the client is no longer allowed to
+// make directly. Resolved lazily so importing this module doesn't pull in the
+// Functions SDK for a visitor who only ever reads the museum.
+function callEngagement(name) {
+  return httpsCallable(getFunctions(app, FUNCTIONS_REGION), name);
+}
 
 const prefixes = ['낙방한', '유급한', '낙제생', '탈락한', '유배당한', '독배마신'];
 const suffixes = ['소크라테스', '플라톤', '아리스토텔레스', '피타고라스', '유클리드', '디오게네스'];
@@ -292,56 +299,36 @@ async function addPost(content, tags, category = 'daily') {
   }
 }
 
+// Reactions and comments are server-owned (see the note in firestore.rules):
+// the client can no longer write posts.reactions, posts.commentCount or the
+// comments/reactionMarks subcollections at all, so both of these go through a
+// callable that does the whole change in one transaction. The onSnapshot
+// listeners still deliver the result, so the screens need no change beyond the
+// extra network hop.
 async function reactToPost(postId, emoji) {
   if (!authUser || !REACTION_KEYS.includes(emoji)) return;
-  const postRef = doc(db, 'posts', postId);
-  const markRef = doc(db, 'posts', postId, 'reactionMarks', authUser.uid);
   try {
-    // The transaction body can be retried by Firestore, so the outcome is
-    // returned and tracked out here - tracking inside would double-count.
-    const activated = await runTransaction(db, async tx => {
-      const [postSnap, markSnap] = await Promise.all([tx.get(postRef), tx.get(markRef)]);
-      if (!postSnap.exists()) return null;
-      const mark = markSnap.exists()
-        ? markSnap.data()
-        : { '👑': false, '🏺': false, '🧪': false, '🕯️': false };
-      const alreadyActive = !!mark[emoji];
-      const currentCount = postSnap.data().reactions[emoji] || 0;
-      const nextCount = alreadyActive ? Math.max(0, currentCount - 1) : currentCount + 1;
-      tx.set(markRef, { ...mark, [emoji]: !alreadyActive });
-      tx.update(postRef, { [`reactions.${emoji}`]: nextCount });
-      return !alreadyActive;
+    const { data } = await callEngagement('toggleReaction')({ postId, emoji });
+    track(EVENTS.EXHIBIT_REACTED, {
+      emoji,
+      activated: !!(data && data.activated),
+      is_own_exhibit: (store.getPost(postId) || {}).authorUid === authUser.uid,
     });
-    if (activated !== null) {
-      track(EVENTS.EXHIBIT_REACTED, {
-        emoji,
-        activated,
-        is_own_exhibit: (store.getPost(postId) || {}).authorUid === authUser.uid,
-      });
-    }
   } catch (err) {
+    // Deliberately not rethrown. The three call sites all fire-and-forget, and
+    // the UI is driven by the posts snapshot - a failed reaction simply doesn't
+    // appear, which is the right outcome. Rethrowing would only turn every
+    // hiccup into an unhandled rejection; Sentry already has it.
     captureError(err, { where: 'data.reactToPost', code: err && err.code, emoji });
-    throw err;
   }
 }
 
 async function addComment(postId, content) {
   if (!authUser || !userProfile) return;
-  const postRef = doc(db, 'posts', postId);
-  const commentRef = doc(collection(db, 'posts', postId, 'comments'));
   try {
-    await runTransaction(db, async tx => {
-      const postSnap = await tx.get(postRef);
-      if (!postSnap.exists()) return;
-      tx.set(commentRef, {
-        authorUid: authUser.uid,
-        authorName: userProfile.nickname,
-        authorAvatar: userProfile.avatar,
-        content,
-        createdAt: serverTimestamp(),
-      });
-      tx.update(postRef, { commentCount: increment(1) });
-    });
+    // Author name/avatar are deliberately NOT sent - the server reads them from
+    // users/{uid} so a patched client can't comment under another nickname.
+    await callEngagement('addComment')({ postId, content });
     track(EVENTS.COMMENT_CREATED, {
       content_length: content ? content.length : 0,
       is_own_exhibit: (store.getPost(postId) || {}).authorUid === authUser.uid,

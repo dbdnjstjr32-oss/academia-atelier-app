@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useStoreState, store } from '../data';
+import { infoDialog } from '../utils/alert';
 import { colors, fonts, radius } from '../theme';
 import ScreenContainer from '../components/ScreenContainer';
 import { checkObserverGuard } from '../hooks/useObserverGuard';
@@ -103,11 +104,19 @@ export default function StoryDetailScreen({ route, navigation }) {
   }
 
   const handleAddComment = () => {
-    if (!commentText.trim()) return;
+    const text = commentText.trim();
+    if (!text) return;
     checkObserverGuard(navigation, 'comment', () => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      store.addComment(id, commentText.trim());
       setCommentText('');
+      // Comment writes are a server round-trip now (see src/data.js), so a
+      // failure is a real possibility rather than a near-impossible local
+      // transaction error. Put the text back instead of swallowing it - and
+      // catch, so a rejection never surfaces as an unhandled promise.
+      store.addComment(id, text).catch(() => {
+        setCommentText(text);
+        infoDialog('방명록을 남기지 못했어요', '잠시 후 다시 시도해 주세요.');
+      });
     });
   };
 

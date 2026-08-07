@@ -26,24 +26,24 @@ rules_version = '2';
 //   - tags: list of strings, 1-6 items (required, immutable)
 //   - createdAt: timestamp == request.time at creation (required, immutable)
 //   - reactions: map with exactly the 4 fixed emoji keys -> non-negative int counters
-//     (mutable ONLY by any authenticated user, one unit at a time, no other field changes)
+//     (SERVER-ONLY after creation - see the `toggleReaction` callable)
 //   - commentCount: int >= 0 (required) - denormalized count of the comments
 //     subcollection, so list views can show a count without reading every
-//     comment. Mutable ONLY as +1 per write (paired with a comment create).
+//     comment. (SERVER-ONLY after creation - see the `addComment` callable)
 //
 // Subcollection: posts/{postId}/comments
 // Document ID: auto-generated
 // Fields:
 //   - authorUid, authorName, authorAvatar, content (1-500 chars), createdAt
-//   - Same rules as posts fields above; fully immutable after creation.
+//   - World-readable, SERVER-ONLY to write, immutable once written.
 //
 // Subcollection: posts/{postId}/reactionMarks
 // Document ID: {uid} (one doc per user per post)
 // Fields:
 //   - '👑': bool, '🏺': bool, '🧪': bool, '🕯️': bool (all required)
 //   - Tracks which of the 4 reactions the owning user currently has active on
-//     this post. Private to its owner (used to render "my reaction" state and
-//     to prevent a user from double-toggling the same emoji).
+//     this post, so one user can contribute at most one unit per emoji. Read by
+//     its owner, written SERVER-ONLY.
 //
 // ===============================================================
 
@@ -68,6 +68,12 @@ service cloud.firestore {
 
     function reactionKeys() {
       return ['👑', '🏺', '🧪', '🕯️'];
+    }
+
+    // The caller's own profile document. Costs one document read per call, so
+    // it is only used on the create paths (rare) and never on reads.
+    function myProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
     function isValidReactionsMap(m) {
@@ -114,8 +120,11 @@ service cloud.firestore {
         data.keys().hasAll(['category', 'authorUid', 'authorName', 'authorAvatar', 'content', 'tags', 'createdAt', 'reactions', 'commentCount']) &&
         data.category in ['maker', 'daily'] &&
         data.authorUid is string && data.authorUid == request.auth.uid &&
-        data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 50 &&
-        data.authorAvatar is string && data.authorAvatar.size() > 0 && data.authorAvatar.size() <= 10 &&
+        // Denormalized identity must match the author's actual profile, not
+        // just be well-formed. Without this a client could publish under
+        // another scholar's nickname, or under an official-looking one.
+        data.authorName is string && data.authorName == myProfile().nickname &&
+        data.authorAvatar is string && data.authorAvatar == myProfile().avatar &&
         data.content is string && data.content.size() > 0 && data.content.size() <= 1000 &&
         data.tags is list && data.tags.size() >= 1 && data.tags.size() <= 6 &&
         data.tags.join(',').size() <= 120 &&
@@ -126,73 +135,45 @@ service cloud.firestore {
         data.commentCount == 0;
     }
 
-    // Any signed-in user (including the author) may react to a post. Only the
-    // `reactions` map may change, and only by exactly one unit across the 4
-    // counters per write - this bounds how much a single write can move the
-    // total, but (see disclosure to user) does not fully cross-validate
-    // against the paired reactionMarks doc, since Firestore rules can't see
-    // both writes of a client transaction atomically without extra get() cost.
-    function isValidReactionUpdate() {
-      let before = resource.data.reactions;
-      let after = request.resource.data.reactions;
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
-        isValidReactionsMap(after) &&
-        (
-          math.abs(after['👑'] - before['👑']) +
-          math.abs(after['🏺'] - before['🏺']) +
-          math.abs(after['🧪'] - before['🧪']) +
-          math.abs(after['🕯️'] - before['🕯️'])
-        ) == 1;
-    }
-
-    // A comment create is always paired (in the same client transaction) with
-    // +1 to the parent post's commentCount. No other field may change.
-    function isValidCommentCountUpdate() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount']) &&
-        request.resource.data.commentCount is int &&
-        request.resource.data.commentCount == resource.data.commentCount + 1;
-    }
-
     match /posts/{postId} {
       allow read: if true;
       allow create: if isAuthenticated() && isValidPost(request.resource.data);
-      allow update: if isAuthenticated() && (isValidReactionUpdate() || isValidCommentCountUpdate());
+      // `reactions` and `commentCount` are engagement counters, and no rule can
+      // safely let a client move them: rules evaluate each document write on
+      // its own and get() sees only committed state, so there is no way to
+      // check that a counter change was really paired with the caller's
+      // reactionMark flip or with an actual comment document. Previously that
+      // let any signed-in account zero out any post's reactions, or inflate
+      // commentCount without commenting. Both writes now belong to the
+      // `toggleReaction` / `addComment` callables in functions/index.js, which
+      // do the whole thing in one server transaction; the Admin SDK bypasses
+      // these rules, so the client having no update path at all is exactly the
+      // intended state.
+      allow update: if false;
       allow delete: if false;
 
       // -------------------------------------------------------
       // posts/{postId}/comments/{commentId}
       // -------------------------------------------------------
-      function isValidComment(data) {
-        return data.keys().hasOnly(['authorUid', 'authorName', 'authorAvatar', 'content', 'createdAt']) &&
-          data.keys().hasAll(['authorUid', 'authorName', 'authorAvatar', 'content', 'createdAt']) &&
-          data.authorUid is string && data.authorUid == request.auth.uid &&
-          data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 50 &&
-          data.authorAvatar is string && data.authorAvatar.size() > 0 && data.authorAvatar.size() <= 10 &&
-          data.content is string && data.content.size() > 0 && data.content.size() <= 500 &&
-          data.createdAt == request.time;
-      }
-
+      // Written only by the `addComment` callable, which also owns the paired
+      // commentCount increment and fills authorName/authorAvatar from the
+      // server's view of the session - so a client cannot comment under
+      // another scholar's name.
       match /comments/{commentId} {
         allow read: if true;
-        allow create: if isAuthenticated() && isValidComment(request.resource.data);
-        allow update: if false;
-        allow delete: if false;
+        allow create, update, delete: if false;
       }
 
       // -------------------------------------------------------
       // posts/{postId}/reactionMarks/{uid}
       // -------------------------------------------------------
-      function isValidReactionMark(data) {
-        return data.keys().hasOnly(reactionKeys()) &&
-          data.keys().hasAll(reactionKeys()) &&
-          data['👑'] is bool && data['🏺'] is bool &&
-          data['🧪'] is bool && data['🕯️'] is bool;
-      }
-
+      // Owner-readable so the UI can show which reactions the visitor already
+      // left. Written only by `toggleReaction`: if the client could still set
+      // its own mark, it could flip the mark to "active" without ever adding a
+      // reaction and then spend that as a decrement on someone else's counter.
       match /reactionMarks/{uid} {
         allow read: if isOwner(uid);
-        allow create, update: if isOwner(uid) && isValidReactionMark(request.resource.data);
-        allow delete: if false;
+        allow create, update, delete: if false;
       }
     }
   }

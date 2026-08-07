@@ -42,3 +42,8 @@ export const auth = createAuth();
 // getFirestore(app) alone would try to reach a '(default)' database that
 // doesn't exist for this project.
 export const db = getFirestore(app, 'academia-atelier');
+
+// Region every callable in functions/index.js is deployed to. Shared here so
+// the auth exchange and the engagement writes can't drift apart - a mismatch
+// fails at runtime with an opaque CORS/404, not at build time.
+export const FUNCTIONS_REGION = 'asia-northeast3';

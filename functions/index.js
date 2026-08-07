@@ -42,10 +42,17 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const https = require('https');
 const crypto = require('crypto');
 
 initializeApp();
+
+// This project's Firestore was created with a non-default database id, so the
+// admin SDK must name it explicitly - getFirestore() alone would talk to a
+// '(default)' database that doesn't exist here. Mirrors src/firebase.js.
+const DATABASE_ID = 'academia-atelier';
+const db = getFirestore(DATABASE_ID);
 
 // mTLS client identity issued by Toss (shared by every partner API call).
 const TOSS_MTLS_CERT = defineSecret('TOSS_MTLS_CERT');
@@ -162,6 +169,145 @@ exports.anonKeyLogin = onCall(
     return { customToken };
   }
 );
+
+// ═════════════════════════════════════════════════════════════════════════
+// Engagement writes (reactions + comments)
+//
+// These used to be client Firestore transactions guarded only by security
+// rules. That could not be made safe: rules evaluate each document write
+// independently and `get()` sees only committed state, so a rule can never
+// verify that a counter change was actually paired with its reactionMark flip
+// or its comment document. Any signed-in account could therefore drive any
+// post's reaction counts to zero, or inflate commentCount without writing a
+// comment.
+//
+// Moving both writes here fixes that by construction: the server owns the mark,
+// the counter and the comment in ONE transaction, and firestore.rules now
+// denies the client every one of those writes (`allow update: if false` on
+// posts, `if false` on comments/reactionMarks creates). The Admin SDK bypasses
+// rules, so these functions remain the only writer.
+//
+// Note there is deliberately no App Check here, for the same documented reason
+// as anonKeyLogin: attestation is unreliable inside the Toss WebView. The
+// binding that matters is that every write is derived from request.auth.uid and
+// the caller cannot choose the amount, the author, or the timestamp.
+// ═════════════════════════════════════════════════════════════════════════
+
+const REACTION_KEYS = ['👑', '🏺', '🧪', '🕯️'];
+const MAX_COMMENT_LENGTH = 500;
+// Firestore document ids: non-empty, no slashes, and bounded. Rejecting these
+// early keeps a malformed id from being interpolated into a document path.
+const DOC_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+const ENGAGEMENT_OPTS = { region: REGION, maxInstances: 10, timeoutSeconds: 20 };
+
+function requireUid(request) {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError('unauthenticated', '입장한 뒤에 참여할 수 있어요.');
+  }
+  return uid;
+}
+
+function requirePostId(value) {
+  if (typeof value !== 'string' || !DOC_ID_PATTERN.test(value)) {
+    throw new HttpsError('invalid-argument', '잘못된 전시물이에요.');
+  }
+  return value;
+}
+
+/**
+ * Toggle one of the four reactions on a post for the calling user.
+ *
+ * The caller chooses only WHICH emoji on WHICH post. Whether that is a +1 or a
+ * -1 is decided here from the caller's own reactionMark, so a user can never
+ * remove a reaction they did not add, and can never contribute more than one
+ * unit per emoji per post.
+ *
+ * @returns {{activated: boolean}} the new state of the caller's mark
+ */
+exports.toggleReaction = onCall(ENGAGEMENT_OPTS, async request => {
+  const uid = requireUid(request);
+  const { postId, emoji } = request.data || {};
+  requirePostId(postId);
+  // Whitelist, not just a type check: `emoji` is interpolated into a field path
+  // below, so an arbitrary string could otherwise address a different field.
+  if (!REACTION_KEYS.includes(emoji)) {
+    throw new HttpsError('invalid-argument', '알 수 없는 반응이에요.');
+  }
+
+  const postRef = db.collection('posts').doc(postId);
+  const markRef = postRef.collection('reactionMarks').doc(uid);
+
+  return db.runTransaction(async tx => {
+    const [postSnap, markSnap] = await Promise.all([tx.get(postRef), tx.get(markRef)]);
+    if (!postSnap.exists) {
+      throw new HttpsError('not-found', '이미 사라진 전시물이에요.');
+    }
+
+    const mark = markSnap.exists ? markSnap.data() : {};
+    const wasActive = mark[emoji] === true;
+    const current = postSnap.data().reactions?.[emoji] || 0;
+    // Clamped so a counter that somehow drifted below its marks can't go
+    // negative and trip the non-negative invariant in firestore.rules.
+    const next = wasActive ? Math.max(0, current - 1) : current + 1;
+
+    const nextMark = {};
+    for (const key of REACTION_KEYS) nextMark[key] = mark[key] === true;
+    nextMark[emoji] = !wasActive;
+
+    tx.set(markRef, nextMark);
+    tx.update(postRef, { [`reactions.${emoji}`]: next });
+
+    return { activated: !wasActive };
+  });
+});
+
+/**
+ * Create a comment and bump the parent post's commentCount, atomically.
+ *
+ * The caller supplies only the text. Author identity and the timestamp are
+ * taken from the server side of the session, which also closes the author-name
+ * spoofing hole - a client can no longer post under someone else's nickname.
+ */
+exports.addComment = onCall(ENGAGEMENT_OPTS, async request => {
+  const uid = requireUid(request);
+  const { postId, content } = request.data || {};
+  requirePostId(postId);
+  if (typeof content !== 'string') {
+    throw new HttpsError('invalid-argument', '방명록 내용이 필요해요.');
+  }
+  const text = content.trim();
+  if (text.length === 0 || text.length > MAX_COMMENT_LENGTH) {
+    throw new HttpsError('invalid-argument', '방명록은 1자 이상 500자 이하로 남겨주세요.');
+  }
+
+  const postRef = db.collection('posts').doc(postId);
+  const userRef = db.collection('users').doc(uid);
+  const commentRef = postRef.collection('comments').doc();
+
+  await db.runTransaction(async tx => {
+    const [postSnap, userSnap] = await Promise.all([tx.get(postRef), tx.get(userRef)]);
+    if (!postSnap.exists) {
+      throw new HttpsError('not-found', '이미 사라진 전시물이에요.');
+    }
+    if (!userSnap.exists) {
+      throw new HttpsError('failed-precondition', '학자 정보를 찾을 수 없어요.');
+    }
+    const profile = userSnap.data();
+
+    tx.set(commentRef, {
+      authorUid: uid,
+      authorName: profile.nickname,
+      authorAvatar: profile.avatar,
+      content: text,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    tx.update(postRef, { commentCount: FieldValue.increment(1) });
+  });
+
+  return { commentId: commentRef.id };
+});
 
 // ─────────────────────────────────────────────────────────────────────────
 // REFERENCE ONLY — Toss Login (appLogin) exchange. NOT exported / NOT deployed.
