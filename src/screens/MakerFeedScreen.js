@@ -147,11 +147,11 @@ export default function MakerFeedScreen({ navigation }) {
     <ScreenContainer style={styles.safeArea}>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent={true} />
 
+      {/* No back control here: the Toss app draws its own navigation bar with a
+          back button on top of the mini-app, so one of our own would be the
+          second identical button on screen. App.js routes that bar's back event
+          into this stack. */}
       <BlurView intensity={40} tint="dark" style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.navigate('Path')}>
-          <Text style={styles.backIcon}>←</Text>
-        </TouchableOpacity>
-
         <View style={styles.headerTitleWrap} pointerEvents="none">
           <Text style={styles.headerTitle}>아틀리에</Text>
         </View>
@@ -218,18 +218,11 @@ const styles = StyleSheet.create({
     height: 60,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    // The title is absolutely positioned and self-centres, so the actions are
+    // the only child left in flow - pin them right.
+    justifyContent: 'flex-end',
     paddingHorizontal: 20,
     overflow: 'hidden',
-  },
-  backButton: {
-    paddingVertical: 8,
-    paddingRight: 8,
-  },
-  backIcon: {
-    fontSize: 22,
-    color: colors.textSecondary,
-    fontWeight: 'bold',
   },
   headerTitleWrap: {
     position: 'absolute',

@@ -47,7 +47,9 @@ function formatUniqueCode(uid) {
   return `#${code.slice(0, 4)} ${code.slice(4, 8)}`;
 }
 
-export default function SettingsScreen({ navigation }) {
+// No `navigation` prop: every route out of this screen is now the Toss
+// navigation bar's back button, handled centrally in App.js.
+export default function SettingsScreen() {
   const getCurrentUser = useCallback(() => store.getCurrentUser(), []);
   const currentUser = useStoreState(getCurrentUser);
   const uniqueCode = formatUniqueCode(currentUser.uid);
@@ -70,12 +72,13 @@ export default function SettingsScreen({ navigation }) {
     <ScreenContainer style={styles.safeArea}>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent={true} />
 
+      {/* Back is the Toss navigation bar's job (see App.js) - a second one here
+          would sit right under it. Both side slots are now placeholders so the
+          title stays centred. */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Text style={styles.backButtonText}>뒤로</Text>
-        </TouchableOpacity>
+        <View style={styles.headerSidePlaceholder} />
         <Text style={styles.headerTitle}>설정</Text>
-        <View style={styles.headerRightPlaceholder} />
+        <View style={styles.headerSidePlaceholder} />
       </View>
 
       <View style={styles.content}>
@@ -125,16 +128,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.hairline,
   },
-  backButtonText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
   headerTitle: {
     fontFamily: fonts.title,
     fontSize: 16,
     color: colors.textPrimary,
   },
-  headerRightPlaceholder: {
+  headerSidePlaceholder: {
     width: 32,
   },
   content: {

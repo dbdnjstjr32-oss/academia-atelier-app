@@ -46,10 +46,11 @@ export default function ProfileScreen({ navigation }) {
     <ScreenContainer style={styles.safeArea}>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent={true} />
 
+      {/* Back is the Toss navigation bar's job (see App.js) - a second one here
+          would sit right under it. The left slot is a placeholder matching the
+          settings action so the title stays centred. */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Text style={styles.backButtonText}>뒤로</Text>
-        </TouchableOpacity>
+        <View style={styles.headerSidePlaceholder} />
         <Text style={styles.headerTitle}>프로필</Text>
         <TouchableOpacity onPress={() => navigation.navigate('Settings')}>
           <Text style={styles.settingsButtonText}>설정</Text>
@@ -177,9 +178,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.hairline,
   },
-  backButtonText: {
-    fontSize: 14,
-    color: colors.textSecondary,
+  headerSidePlaceholder: {
+    width: 32,
   },
   headerTitle: {
     fontFamily: fonts.title,

@@ -141,15 +141,15 @@ export default function StoryDetailScreen({ route, navigation }) {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          {/* Back is the Toss navigation bar's job - it draws its own bar with a
+              back button above the mini-app, and App.js routes that event into
+              this stack. The side placeholders that used to balance our own
+              button went with it; the title centres itself. */}
           <View style={styles.header}>
-            <TouchableOpacity style={styles.backHit} onPress={() => navigation.goBack()}>
-              <Text style={styles.backIcon}>←</Text>
-            </TouchableOpacity>
             <View style={styles.headerTitleWrap} pointerEvents="none">
               <Text style={styles.headerTitle}>헌정 전시실</Text>
               <Text style={styles.headerSub}>단 하나의 실패를 위한 방</Text>
             </View>
-            <View style={styles.headerRightPlaceholder} />
           </View>
 
           <View style={styles.mainContent}>
@@ -293,17 +293,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
   },
-  backHit: {
-    width: 40,
-    height: 40,
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-  },
-  backIcon: {
-    fontSize: 22,
-    color: colors.textSecondary,
-    fontWeight: 'bold',
-  },
   headerTitleWrap: {
     position: 'absolute',
     left: 0,
@@ -324,9 +313,6 @@ const styles = StyleSheet.create({
     color: colors.goldDim,
     letterSpacing: 1,
     marginTop: 4,
-  },
-  headerRightPlaceholder: {
-    width: 40,
   },
 
   scrollContainer: {
