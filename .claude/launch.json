@@ -15,6 +15,12 @@
       "port": 4173
     },
     {
+      "name": "dist-preview",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["serve", "-s", "dist", "-l", "4180"],
+      "port": 4180
+    },
+    {
       "name": "granite-dev",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],

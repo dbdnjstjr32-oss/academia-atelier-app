@@ -31,6 +31,12 @@ yarn-error.*
 *.pem
 
 # local env files
+# .env is ignored so a real secret dropped in there later can never be
+# committed by accident. The keys currently in it (Sentry DSN, Amplitude API
+# key) are public write-only values, so the trade-off is only that a fresh
+# clone must copy .env.example -> .env and refill them before `npm run build`.
+# .env.example stays tracked - the pattern below does not match it.
+.env
 .env*.local
 
 # typescript
